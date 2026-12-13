@@ -10,7 +10,6 @@ const USER_AGENT =
 export const TAGS = [
   { slug: 'latex', label: 'Latex' },
   { slug: 'kidnapping', label: 'Kidnapping' },
-  { slug: 'transgender', label: 'Transgender' },
   { slug: 'mummified', label: 'Mummified' },
   { slug: 'ring-gag', label: 'Ring Gag' },
   { slug: 'leather', label: 'Leather' },
