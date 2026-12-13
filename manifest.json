@@ -1,0 +1,13 @@
+{
+  "id": "com.krishthechief.bestbondagevideos",
+  "version": "0.1.0",
+  "name": "BestBondageVideos",
+  "description": "Catalog and metadata integration for authorized content from BestBondageVideos.",
+  "resources": ["catalog", "meta", "stream"],
+  "types": ["movie"],
+  "idPrefixes": ["bbv:"],
+  "catalogs": [
+    { "type": "movie", "id": "bbv-videos", "name": "BestBondageVideos" }
+  ],
+  "behaviorHints": { "adult": true }
+}

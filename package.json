@@ -1,0 +1,20 @@
+{
+  "name": "bestbondagevideos-nuvio-addon",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "description": "A MongoDB-backed Stremio-compatible remote addon scaffold for Nuvio.",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "helmet": "^8.0.0",
+    "mongodb": "^6.12.0"
+  }
+}
