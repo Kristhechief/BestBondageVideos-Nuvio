@@ -93,10 +93,9 @@ export const TAGS = [
   { slug: 'wrap-gag', label: 'Wrap Gag' },
   { slug: 'wrestling', label: 'Wrestling' },
   { slug: 'ziptie', label: 'Ziptie' }
-]
-
-// "Amatuer" in the supplied list points to the same /tag/anal-hook/ URL as "Anal Hook"; it is intentionally not duplicated.
 ];
+
+// "Amatuer" in the supplied list points to the same /tag/anal-hook/ URL as "Anal Hook", so it is represented once.
 
 const RESERVED_PATHS = new Set([
   'tag', 'category', 'author', 'page', 'wp-admin', 'wp-content',
