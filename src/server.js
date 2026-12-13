@@ -41,11 +41,11 @@ const manifest = {
   resources: ['catalog', 'meta', 'stream'],
   types: ['movie'],
   idPrefixes: ['bbv:'],
-  catalogs: [{
+  catalogs: TAGS.map((tag) => ({
     type: 'movie',
-    id: 'bbv-videos',
-    name: 'BestBondageVideos'
-  }],
+    id: `bbv-${tag.slug}`,
+    name: tag.label
+  })),
   behaviorHints: { adult: true }
 };
 
@@ -108,7 +108,15 @@ async function performCatalogSync() {
 
           for (const item of parseListing(html, pageUrl, tag.label)) {
             if (!candidates.has(item.sourceUrl)) {
-              candidates.set(item.sourceUrl, item);
+              candidates.set(item.sourceUrl, {
+                ...item,
+                categories: [item.category]
+              });
+            } else {
+              const existing = candidates.get(item.sourceUrl);
+              if (!existing.categories.includes(item.category)) {
+                existing.categories.push(item.category);
+              }
             }
           }
 
@@ -219,16 +227,22 @@ async function refreshIfStale() {
 
 app.get('/catalog/:type/:id.json', async (req, res, next) => {
   try {
-    if (
-      req.params.type !== 'movie' ||
-      req.params.id !== 'bbv-videos'
-    ) return res.json({ metas: [] });
+    const selectedTag = TAGS.find((tag) => `bbv-${tag.slug}` === req.params.id);
+    if (req.params.type !== 'movie' || !selectedTag) {
+      return res.json({ metas: [] });
+    }
 
     const db = await getDb();
     await refreshIfStale();
 
     const videos = await db.collection('videos')
-      .find({ active: { $ne: false } })
+      .find({
+        active: { $ne: false },
+        $or: [
+          { categories: selectedTag.label },
+          { category: selectedTag.label }
+        ]
+      })
       .sort({ updatedAt: -1, title: 1 })
       .limit(100)
       .toArray();
