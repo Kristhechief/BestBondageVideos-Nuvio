@@ -90,8 +90,21 @@ async function performCatalogSync() {
           page++
         ) {
           visited.add(pageUrl);
-          const html = await fetchPage(pageUrl);
-          listingPages++;
+          let html;
+
+          try {
+            html = await fetchPage(pageUrl);
+            listingPages++;
+          } catch (error) {
+            errors.push({
+              url: pageUrl,
+              category: tag.label,
+              stage: 'listing',
+              message: error.message
+            });
+            console.warn('Skipping unavailable listing page:', pageUrl, error.message);
+            break;
+          }
 
           for (const item of parseListing(html, pageUrl, tag.label)) {
             if (!candidates.has(item.sourceUrl)) {
