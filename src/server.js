@@ -55,7 +55,14 @@ app.get('/', (_req, res) => {
   });
 });
 
-app.get('/health', (_req, res) => res.json({ status: 'ok' }));
+app.get('/health', async (_req, res) => {
+  try {
+    await getDb();
+    res.json({ status: 'ok', db: 'connected' });
+  } catch (error) {
+    res.json({ status: 'ok', db: 'error', error: error.message });
+  }
+});
 
 app.get('/manifest.json', async (_req, res, next) => {
   try {

@@ -38,42 +38,57 @@ export async function getTags({ force = false } = {}) {
     return tagsCache;
   }
 
-  const db = await getDb();
+  let db = null;
+  try {
+    db = await getDb();
+  } catch (error) {
+    console.warn('Database unavailable for tag refresh:', error.message);
+  }
 
   try {
     const tags = await discoverTags();
     if (tags.length) {
       tagsCache = tags;
       tagsLoadedAt = Date.now();
-      const now = new Date();
-      await db.collection('tags').bulkWrite(
-        tags.map((tag) => ({
-          updateOne: {
-            filter: { slug: tag.slug },
-            update: {
-              $set: { ...tag, lastSeenAt: now },
-              $setOnInsert: { firstSeenAt: now }
-            },
-            upsert: true
-          }
-        })),
-        { ordered: false }
-      );
+      if (db) {
+        const now = new Date();
+        try {
+          await db.collection('tags').bulkWrite(
+            tags.map((tag) => ({
+              updateOne: {
+                filter: { slug: tag.slug },
+                update: {
+                  $set: { ...tag, lastSeenAt: now },
+                  $setOnInsert: { firstSeenAt: now }
+                },
+                upsert: true
+              }
+            })),
+            { ordered: false }
+          );
+        } catch (error) {
+          console.warn('Tag save failed:', error.message);
+        }
+      }
       return tags;
     }
   } catch (error) {
     console.warn('Tag refresh failed:', error.message);
   }
 
-  if (!tagsCache.length) {
-    const saved = await db.collection('tags').find({}).toArray();
-    tagsCache = saved.map(({ slug, label, id, path }) => ({
-      slug,
-      label,
-      id,
-      path
-    }));
-    tagsLoadedAt = Date.now();
+  if (!tagsCache.length && db) {
+    try {
+      const saved = await db.collection('tags').find({}).toArray();
+      tagsCache = saved.map(({ slug, label, id, path }) => ({
+        slug,
+        label,
+        id,
+        path
+      }));
+      tagsLoadedAt = Date.now();
+    } catch (error) {
+      console.warn('Saved tags read failed:', error.message);
+    }
   }
   return tagsCache;
 }
