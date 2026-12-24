@@ -195,7 +195,7 @@ app.get('/stream/:type/:id.json', async (req, res, next) => {
     });
   } catch (error) {
     console.error('Stream resolve failed:', error.message);
-    next(error);
+    res.status(500).json({ streams: [], error: error.message });
   }
 });
 
