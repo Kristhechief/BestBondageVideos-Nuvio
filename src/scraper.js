@@ -5,7 +5,15 @@ const SOURCE_HOST = new URL(
 ).hostname;
 
 const USER_AGENT =
-  'BestBondageVideosNuvioAddon/0.2 (+catalog metadata integration)';
+  'BestBondageVideosNuvioAddon/0.3 (+catalog metadata integration)';
+
+const VOE_USER_AGENT =
+  'Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0';
+
+export const CATEGORIES = [
+  { slug: 'bondage', label: 'Bondage' },
+  { slug: 'bondage-sex-2', label: 'Bondage Sex' }
+];
 
 export const TAGS = [
   { slug: 'anal-hook', label: 'Anal Hook' },
@@ -95,11 +103,24 @@ export const TAGS = [
   { slug: 'ziptie', label: 'Ziptie' }
 ];
 
-// "Amatuer" in the supplied list points to the same /tag/anal-hook/ URL as "Anal Hook", so it is represented once.
+// Every catalogue the sync visits: categories use /category/<slug>/ and tags
+// use /tag/<slug>/. Each entry gets its own catalogue id.
+export const CATALOGUES = [
+  ...CATEGORIES.map((category) => ({
+    id: `bbv-cat-${category.slug}`,
+    label: category.label,
+    path: `/category/${category.slug}/`
+  })),
+  ...TAGS.map((tag) => ({
+    id: `bbv-${tag.slug}`,
+    label: tag.label,
+    path: `/tag/${tag.slug}/`
+  }))
+];
 
 const RESERVED_PATHS = new Set([
   'tag', 'category', 'author', 'page', 'wp-admin', 'wp-content',
-  'wp-includes', 'feed', 'comments', 'contact', 'about',
+  'wp-includes', 'feed', 'comments', 'contact', 'about', 'tags',
   'privacy-policy', 'terms'
 ]);
 
@@ -129,8 +150,6 @@ function safeImageUrl(value, base) {
 
 /**
  * Finds a public VOE embed page URL in the source page's ordinary HTML.
- * This saves only the embed webpage URL; it does not extract media files,
- * bypass advertising, or circumvent provider access controls.
  */
 export function extractVoeEmbedUrl(html, pageUrl) {
   const $ = cheerio.load(html);
@@ -209,9 +228,12 @@ function isLikelyPostUrl(url) {
   return true;
 }
 
-export function parseListing(html, pageUrl, categoryLabel) {
+export function parseListing(html, pageUrl, catalogue) {
   const $ = cheerio.load(html);
   const entries = new Map();
+  const catalogueId = typeof catalogue === 'string' ? catalogue : catalogue.id;
+  const catalogueLabel =
+    typeof catalogue === 'string' ? 'Uncategorized' : catalogue.label;
 
   $('a[href]').each((_, node) => {
     const anchor = $(node);
@@ -219,7 +241,7 @@ export function parseListing(html, pageUrl, categoryLabel) {
     if (!href || href === pageUrl || !isLikelyPostUrl(href)) return;
 
     const card = anchor.closest(
-      'article, .post, .item, .video, .entry, .post-item, .video-item'
+      'article, .post, .item, .video, .video-block, .entry, .post-item, .video-item'
     );
     let imageNode = anchor.find('img').first();
     if (!imageNode.length && card.length) imageNode = card.find('img').first();
@@ -248,12 +270,17 @@ export function parseListing(html, pageUrl, categoryLabel) {
       /^(home|next|previous|read more)$/i.test(title)
     ) return;
 
-    entries.set(href, {
+    const entry = entries.get(href) || {
       sourceUrl: href,
       title: title.slice(0, 250),
       poster: image,
-      category: categoryLabel || 'Uncategorized'
-    });
+      category: catalogueLabel,
+      catalogs: []
+    };
+    if (catalogueId && !entry.catalogs.includes(catalogueId)) {
+      entry.catalogs.push(catalogueId);
+    }
+    entries.set(href, entry);
   });
 
   return [...entries.values()];
@@ -301,5 +328,134 @@ export function parseDetail(html, pageUrl) {
     poster: safeImageUrl(posterValue, pageUrl),
     sourceUrl: safeSourceUrl(canonical, pageUrl) || pageUrl,
     voeEmbedUrl: extractVoeEmbedUrl(html, pageUrl)
+  };
+}
+
+function rot13(value) {
+  return String(value).replace(/[a-zA-Z]/g, (char) => {
+    const code = char.charCodeAt(0);
+    const base = code <= 90 ? 65 : 97;
+    return String.fromCharCode(base + ((code - base + 13) % 26));
+  });
+}
+
+function base64Decode(value) {
+  const clean = String(value).replace(/[^A-Za-z0-9+/=]/g, '');
+  return Buffer.from(clean, 'base64').toString('utf8');
+}
+
+/**
+ * Decodes VOE's player payload: ROT13, base64, shift each char by -3,
+ * reverse, base64 again, then JSON.
+ */
+function decodeVoePayload(encoded) {
+  const rot = rot13(encoded);
+  const step1 = base64Decode(rot);
+  const step2 = [...step1]
+    .map((char) => String.fromCharCode(char.charCodeAt(0) - 3))
+    .join('')
+    .split('')
+    .reverse()
+    .join('');
+  const step3 = base64Decode(step2);
+  return JSON.parse(step3);
+}
+
+function extractVoeData(html) {
+  const pattern = /<script[^>]*type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let match;
+  while ((match = pattern.exec(html)) !== null) {
+    const raw = match[1].trim();
+    if (!raw) continue;
+    try {
+      let data = JSON.parse(raw);
+      if (Array.isArray(data) && data.length === 1 && typeof data[0] === 'string') {
+        data = decodeVoePayload(data[0]);
+      }
+      if (data && typeof data === 'object' && (data.source || data.fallback)) {
+        return data;
+      }
+    } catch {
+      // Try the next script block.
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves a VOE embed page to direct playable media URLs (HLS / MP4) so
+ * Nuvio can play the video in its own player.
+ */
+export async function resolveVoeSources(embedUrl, maxRedirects = 3) {
+  let currentUrl = embedUrl;
+  let finalUrl = embedUrl;
+  let html = '';
+
+  for (let attempt = 0; attempt <= maxRedirects; attempt++) {
+    const response = await fetch(currentUrl, {
+      headers: {
+        'user-agent': VOE_USER_AGENT,
+        accept: 'text/html,application/xhtml+xml'
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(20000)
+    });
+    if (!response.ok) {
+      throw new Error(`VOE returned HTTP ${response.status}`);
+    }
+    html = await response.text();
+    finalUrl = response.url || currentUrl;
+
+    const redirect = html.match(
+      /window\.location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/
+    );
+    if (redirect && redirect[1] && !redirect[1].includes('toString()')) {
+      let nextUrl;
+      try {
+        nextUrl = new URL(redirect[1].replace(/&amp;/g, '&'), finalUrl).href;
+      } catch {
+        nextUrl = null;
+      }
+      if (nextUrl && nextUrl !== currentUrl) {
+        currentUrl = nextUrl;
+        continue;
+      }
+    }
+    break;
+  }
+
+  const data = extractVoeData(html);
+  if (!data) {
+    throw new Error('VOE source payload not found');
+  }
+
+  const headers = {
+    'User-Agent': VOE_USER_AGENT,
+    Referer: `${new URL(finalUrl).origin}/`
+  };
+
+  const sources = [];
+  if (data.source) {
+    sources.push({
+      url: data.source,
+      quality: 'auto',
+      type: String(data.source).includes('.m3u8') ? 'hls' : 'mp4',
+      label: 'HLS (auto)'
+    });
+  }
+  for (const fallback of Array.isArray(data.fallback) ? data.fallback : []) {
+    if (!fallback || fallback.type !== 'mp4' || !fallback.file) continue;
+    sources.push({
+      url: fallback.file,
+      quality: fallback.label || 'auto',
+      type: 'mp4',
+      label: `${fallback.label || 'MP4'} MP4`.trim()
+    });
+  }
+
+  return {
+    title: data.title || '',
+    headers,
+    sources
   };
 }

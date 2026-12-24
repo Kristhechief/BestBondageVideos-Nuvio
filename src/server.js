@@ -8,7 +8,8 @@ import {
   parseListing,
   parseDetail,
   findNextPageUrl,
-  TAGS
+  resolveVoeSources,
+  CATALOGUES
 } from './scraper.js';
 
 const app = express();
@@ -21,36 +22,53 @@ const SOURCE_BASE_URL = (
   process.env.SOURCE_BASE_URL || 'https://bestbondagevideos.com'
 ).replace(/\/$/, '');
 
-const MAX_PAGES_PER_TAG = Math.max(
-  1, Math.min(50, Number(process.env.MAX_PAGES_PER_TAG || 20))
+// Pages 1 and 2 of every category and tag are scanned by default.
+const MAX_PAGES_PER_CATALOGUE = Math.max(
+  1, Math.min(50, Number(process.env.MAX_PAGES_PER_CATALOGUE || 2))
 );
 const MAX_DETAILS_PER_SYNC = Math.max(
-  1, Math.min(2000, Number(process.env.MAX_DETAILS_PER_SYNC || 500))
+  1, Math.min(5000, Number(process.env.MAX_DETAILS_PER_SYNC || 2000))
+);
+const DETAIL_CONCURRENCY = Math.max(
+  1, Math.min(10, Number(process.env.DETAIL_CONCURRENCY || 5))
 );
 const REFRESH_MINUTES = Math.max(
   5, Number(process.env.CATALOG_REFRESH_MINUTES || 30)
 );
+const STREAM_CACHE_MS = 45 * 60 * 1000;
 
 let syncInFlight = null;
+const streamCache = new Map();
 
 const manifest = {
   id: 'com.krishthechief.bestbondagevideos',
-  version: '0.2.0',
+  version: '0.3.0',
   name: 'BestBondageVideos',
-  description: 'Tag-based catalogue and metadata integration for BestBondageVideos.',
+  description: 'Category and tag catalogue with internal VOE playback for BestBondageVideos.',
   resources: ['catalog', 'meta', 'stream'],
   types: ['movie'],
   idPrefixes: ['bbv:'],
-  catalogs: TAGS.map((tag) => ({
+  catalogs: CATALOGUES.map((catalogue) => ({
     type: 'movie',
-    id: `bbv-${tag.slug}`,
-    name: tag.label
+    id: catalogue.id,
+    name: catalogue.label
   })),
   behaviorHints: { adult: true }
 };
 
 const makeId = (url) =>
   `bbv:${createHash('sha256').update(url).digest('hex').slice(0, 24)}`;
+
+async function mapLimit(items, limit, worker) {
+  let index = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (index < items.length) {
+      const current = items[index++];
+      await worker(current);
+    }
+  });
+  await Promise.all(runners);
+}
 
 app.get('/', (_req, res) => {
   res.json({ name: manifest.name, status: 'ok', manifest: '/manifest.json' });
@@ -80,13 +98,13 @@ async function performCatalogSync() {
     const errors = [];
 
     try {
-      for (const tag of TAGS) {
-        let pageUrl = `${SOURCE_BASE_URL}/tag/${tag.slug}/`;
+      for (const catalogue of CATALOGUES) {
+        let pageUrl = `${SOURCE_BASE_URL}${catalogue.path}`;
         const visited = new Set();
 
         for (
           let page = 0;
-          page < MAX_PAGES_PER_TAG && pageUrl && !visited.has(pageUrl);
+          page < MAX_PAGES_PER_CATALOGUE && pageUrl && !visited.has(pageUrl);
           page++
         ) {
           visited.add(pageUrl);
@@ -98,7 +116,7 @@ async function performCatalogSync() {
           } catch (error) {
             errors.push({
               url: pageUrl,
-              category: tag.label,
+              category: catalogue.label,
               stage: 'listing',
               message: error.message
             });
@@ -106,16 +124,13 @@ async function performCatalogSync() {
             break;
           }
 
-          for (const item of parseListing(html, pageUrl, tag.label)) {
-            if (!candidates.has(item.sourceUrl)) {
-              candidates.set(item.sourceUrl, {
-                ...item,
-                categories: [item.category]
-              });
+          for (const item of parseListing(html, pageUrl, catalogue)) {
+            const existing = candidates.get(item.sourceUrl);
+            if (!existing) {
+              candidates.set(item.sourceUrl, item);
             } else {
-              const existing = candidates.get(item.sourceUrl);
-              if (!existing.categories.includes(item.category)) {
-                existing.categories.push(item.category);
+              for (const id of item.catalogs) {
+                if (!existing.catalogs.includes(id)) existing.catalogs.push(id);
               }
             }
           }
@@ -124,14 +139,13 @@ async function performCatalogSync() {
         }
       }
 
-      for (const item of candidates.values()) {
-        if (detailPages >= MAX_DETAILS_PER_SYNC) break;
+      const detailQueue = [...candidates.values()].slice(0, MAX_DETAILS_PER_SYNC);
+      await mapLimit(detailQueue, DETAIL_CONCURRENCY, async (item) => {
         detailPages++;
-
         try {
           const detailHtml = await fetchPage(item.sourceUrl);
           const detail = parseDetail(detailHtml, item.sourceUrl);
-          if (!detail.title) continue;
+          if (!detail.title) return;
           if (detail.voeEmbedUrl) voeFound++;
 
           const canonicalUrl = detail.sourceUrl || item.sourceUrl;
@@ -160,7 +174,7 @@ async function performCatalogSync() {
           });
           console.warn('Skipping detail page:', item.sourceUrl, error.message);
         }
-      }
+      });
 
       await state.updateOne(
         { _id: 'catalog' },
@@ -227,23 +241,22 @@ async function refreshIfStale() {
 
 app.get('/catalog/:type/:id.json', async (req, res, next) => {
   try {
-    const selectedTag = TAGS.find((tag) => `bbv-${tag.slug}` === req.params.id);
-    if (req.params.type !== 'movie' || !selectedTag) {
+    const catalogue = CATALOGUES.find((item) => item.id === req.params.id);
+    if (req.params.type !== 'movie' || !catalogue) {
       return res.json({ metas: [] });
     }
 
+    const skip = Math.max(0, Number(req.query.skip) || 0);
     const db = await getDb();
     await refreshIfStale();
 
     const videos = await db.collection('videos')
       .find({
         active: { $ne: false },
-        $or: [
-          { categories: selectedTag.label },
-          { category: selectedTag.label }
-        ]
+        catalogs: catalogue.id
       })
       .sort({ updatedAt: -1, title: 1 })
+      .skip(skip)
       .limit(100)
       .toArray();
 
@@ -294,12 +307,27 @@ app.get('/meta/:type/:id.json', async (req, res, next) => {
   }
 });
 
+function toStreams(video, resolved) {
+  return resolved.sources.map((source) => ({
+    name: 'BestBondageVideos',
+    title: `${video.title}\n${source.label || source.quality || 'Stream'}`,
+    url: source.url,
+    quality: source.quality || 'auto',
+    type: source.type,
+    headers: resolved.headers,
+    behaviorHints: {
+      proxyHeaders: { request: resolved.headers }
+    }
+  }));
+}
+
 app.get('/stream/:type/:id.json', async (req, res, next) => {
   try {
-    if (process.env.ENABLE_STREAMS !== 'true') {
+    if (req.params.type !== 'movie') return res.json({ streams: [] });
+    if (process.env.ENABLE_STREAMS === 'false') {
       return res.json({
         streams: [],
-        notice: 'External player links are disabled. Set ENABLE_STREAMS=true to expose saved embed page URLs.'
+        notice: 'Streams are disabled. Unset ENABLE_STREAMS or set it to true.'
       });
     }
 
@@ -308,19 +336,31 @@ app.get('/stream/:type/:id.json', async (req, res, next) => {
       id: req.params.id,
       active: { $ne: false }
     });
+    if (!video) return res.json({ streams: [] });
 
-    if (!video?.voeEmbedUrl) return res.json({ streams: [] });
+    let embedUrl = video.voeEmbedUrl;
+    if (!embedUrl) {
+      try {
+        const detailHtml = await fetchPage(video.sourceUrl);
+        embedUrl = parseDetail(detailHtml, video.sourceUrl).voeEmbedUrl;
+      } catch (error) {
+        console.warn('Detail fetch failed during stream resolve:', error.message);
+      }
+    }
+    if (!embedUrl) return res.json({ streams: [] });
 
-    // VOE embed webpage only, not a direct media-file URL.
-    // The client must support externalUrl; no ad/access-control bypass is done.
-    res.json({
-      streams: [{
-        name: 'VOE (external player)',
-        title: video.title,
-        externalUrl: video.voeEmbedUrl
-      }]
-    });
+    const cached = streamCache.get(embedUrl);
+    let resolved;
+    if (cached && Date.now() - cached.at < STREAM_CACHE_MS) {
+      resolved = cached.value;
+    } else {
+      resolved = await resolveVoeSources(embedUrl);
+      streamCache.set(embedUrl, { at: Date.now(), value: resolved });
+    }
+
+    res.json({ streams: toStreams(video, resolved) });
   } catch (error) {
+    console.error('Stream resolve failed:', error.message);
     next(error);
   }
 });

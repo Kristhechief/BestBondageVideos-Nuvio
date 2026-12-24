@@ -13,6 +13,7 @@ export async function getDb() {
   await database.collection('videos').createIndex({ id: 1 }, { unique: true });
   await database.collection('videos').createIndex({ title: 'text', description: 'text' });
   await database.collection('videos').createIndex({ category: 1, updatedAt: -1 });
+  await database.collection('videos').createIndex({ catalogs: 1, updatedAt: -1 });
   return database;
 }
 

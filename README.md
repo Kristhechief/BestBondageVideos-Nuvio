@@ -1,21 +1,24 @@
 # BestBondageVideos Nuvio Addon
 
-A Node.js + Express + MongoDB starter for a remote addon that speaks the Stremio addon protocol used by Nuvio.
+A Node.js + Express + MongoDB addon for Nuvio that speaks the Stremio addon protocol.
 
-## Current capabilities
+## What it does
 
-- `GET /manifest.json` — addon manifest.
-- `GET /catalog/movie/bbv-videos.json` — MongoDB-backed catalog.
+- Adds one catalogue for every category (`/category/<slug>/`) and every tag (`/tag/<slug>/`) on the site.
+- Scans listing pages 1 and 2 of each catalogue (`MAX_PAGES_PER_CATALOGUE`, default `2`).
+- Reads each video page and saves its VOE embed link.
+- Resolves the VOE embed page to a direct HLS (`.m3u8`) or MP4 URL at stream time, so Nuvio plays the video in its own player.
+
+## Routes
+
+- `GET /manifest.json` — addon manifest with all category and tag catalogues.
+- `GET /catalog/movie/<catalogueId>.json?skip=0` — catalogue items (100 per page).
 - `GET /meta/movie/:id.json` — item metadata.
-- `GET /stream/movie/:id.json` — returns no streams until the authorized stream adapter is explicitly enabled and configured.
-- `POST /admin/sync` — basic same-origin HTML listing/detail import, protected by `x-sync-key`.
-- Render Blueprint and Dockerfile included.
+- `GET /stream/movie/:id.json` — direct VOE HLS/MP4 streams with playback headers.
+- `POST /admin/sync` — run a full catalogue sync, protected by `x-sync-key`.
+- `GET /admin/sync-status` — last sync state, protected by `x-sync-key`.
 
-## Important: site-specific adapter is not yet verified
-
-The public website could not be inspected from the build environment, so this repository uses conservative generic HTML extraction. Before running imports, inspect the website's actual markup and adjust selectors, pagination, category parsing, and canonical ID rules in `src/scraper.js`. Do not assume that generic link/image detection accurately identifies video cards.
-
-Stream extraction is deliberately not implemented. Add an adapter only for delivery URLs and media hosts the operator has explicitly authorized. This project does not bypass logins, paywalls, DRM, anti-bot systems, or access controls. Keep `ENABLE_STREAMS=false` until that adapter is reviewed and tested.
+Catalogue ids: categories use `bbv-cat-<slug>` and tags use `bbv-<slug>`.
 
 ## Local setup
 
@@ -29,16 +32,26 @@ npm start
 
 Set `MONGODB_URI`, `MONGODB_DB`, `BASE_URL`, and a long random `SYNC_API_KEY` in `.env`.
 
-## Run a catalog sync
+## Run a catalogue sync
 
 ```bash
 curl -X POST http://localhost:10000/admin/sync \
   -H 'content-type: application/json' \
-  -H 'x-sync-key: YOUR_SYNC_API_KEY' \
-  -d '{"url":"https://bestbondagevideos.com/"}'
+  -H 'x-sync-key: YOUR_SYNC_API_KEY'
 ```
 
-The importer only fetches HTTP(S) pages on the configured source host. Review the site's terms, robots policy, permission scope, and request rate before repeated imports. Add pagination and rate limiting before a production sync.
+The sync runs automatically when a catalogue is requested and the last sync is older than `CATALOG_REFRESH_MINUTES` (default 30).
+
+## Settings
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SOURCE_BASE_URL` | `https://bestbondagevideos.com` | Source site |
+| `MAX_PAGES_PER_CATALOGUE` | `2` | Listing pages scanned per category/tag |
+| `MAX_DETAILS_PER_SYNC` | `2000` | Video pages read per sync |
+| `DETAIL_CONCURRENCY` | `5` | Parallel detail fetches |
+| `CATALOG_REFRESH_MINUTES` | `30` | Catalogue refresh interval |
+| `ENABLE_STREAMS` | `true` | Set to `false` to return no streams |
 
 ## Deploy on Render
 
@@ -50,13 +63,11 @@ The importer only fetches HTTP(S) pages on the configured source host. Review th
 
 Render Free services sleep when idle and may take time to wake. Do not rely on a free instance for continuous or high-volume streaming.
 
-## MongoDB
+## Notes
 
-The application creates a `videos` collection and indexes `id` (unique), text search, and category/update date. Catalog documents include `id`, `title`, `description`, `poster`, `category`, `sourceUrl`, `active`, and optional `authorizedStreams`.
+Nuvio plugins only return streams for a TMDB/IMDb id, so they cannot provide browsable catalogues. This project stays a Stremio-protocol addon, which Nuvio supports for catalogues and streams.
 
-## Orchestra
-
-“Orchestr” needs a precise product URL/name before integration. This app currently does not depend on it; MongoDB and Render are sufficient for the first remote-addon prototype.
+This addon does not bypass logins, paywalls, DRM, or access controls. It only reads public pages. Keep the request rate low.
 
 ## License
 
