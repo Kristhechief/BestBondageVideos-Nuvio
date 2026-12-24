@@ -1,137 +1,31 @@
+import 'dotenv/config';
 import * as cheerio from 'cheerio';
 
-const SOURCE_HOST = new URL(
+export const sourceBaseUrl = (
   process.env.SOURCE_BASE_URL || 'https://bestbondagevideos.com'
-).hostname;
+).replace(/\/$/, '');
 
-const USER_AGENT =
-  'BestBondageVideosNuvioAddon/0.3 (+catalog metadata integration)';
+const sourceHost = new URL(sourceBaseUrl).hostname;
+
+const USER_AGENT = 'BestBondageVideosNuvioAddon/1.0 (+catalog scraper)';
 
 const VOE_USER_AGENT =
   'Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0';
 
-export const CATEGORIES = [
-  { slug: 'bondage', label: 'Bondage' },
-  { slug: 'bondage-sex-2', label: 'Bondage Sex' }
-];
-
-export const TAGS = [
-  { slug: 'anal-hook', label: 'Anal Hook' },
-  { slug: 'asian', label: 'Asian' },
-  { slug: 'armbinder', label: 'Armbinder' },
-  { slug: 'ball-gag', label: 'Ball Gag' },
-  { slug: 'ball-tie', label: 'Ball Tie' },
-  { slug: 'belts', label: 'Belts' },
-  { slug: 'big-tits', label: 'Big Tits' },
-  { slug: 'bit-gag', label: 'Bit Gag' },
-  { slug: 'blindfold', label: 'Blindfold' },
-  { slug: 'blond', label: 'Blond' },
-  { slug: 'blowjob', label: 'Blowjob' },
-  { slug: 'bondage', label: 'Bondage' },
-  { slug: 'brunette', label: 'Brunette' },
-  { slug: 'cage', label: 'Cage' },
-  { slug: 'chains', label: 'Chains' },
-  { slug: 'chair-tied', label: 'Chair Tied' },
-  { slug: 'chicken-wing-tie', label: 'Chicken Wing Tie' },
-  { slug: 'cleave-gag', label: 'Cleave Gag' },
-  { slug: 'collar', label: 'Collar' },
-  { slug: 'cosplay', label: 'Cosplay' },
-  { slug: 'dark-hair', label: 'Dark Hair' },
-  { slug: 'dental-gag', label: 'Dental Gag' },
-  { slug: 'device-bondage', label: 'Device Bondage' },
-  { slug: 'dungeon', label: 'Dungeon' },
-  { slug: 'ebony', label: 'Ebony' },
-  { slug: 'enema', label: 'Enema' },
-  { slug: 'extreme', label: 'Extreme' },
-  { slug: 'feet', label: 'Feet' },
-  { slug: 'foot-gagged', label: 'Foot Gagged' },
-  { slug: 'foot-worship', label: 'Foot Worship' },
-  { slug: 'forced-orgasm', label: 'Forced Orgasm' },
-  { slug: 'frogtie', label: 'Frogtie' },
-  { slug: 'fucked', label: 'Fucked' },
-  { slug: 'gagged', label: 'Gagged' },
-  { slug: 'gangbang', label: 'Gangbang' },
-  { slug: 'handcuffs', label: 'Handcuffs' },
-  { slug: 'harness-gag', label: 'Harness Gag' },
-  { slug: 'hd-porn', label: 'HD Porn' },
-  { slug: 'hogtie', label: 'Hogtie' },
-  { slug: 'hood', label: 'Hood' },
-  { slug: 'humiliation', label: 'Humiliation' },
-  { slug: 'kidnapping', label: 'Kidnapping' },
-  { slug: 'latex', label: 'Latex' },
-  { slug: 'latina', label: 'Latina' },
-  { slug: 'leather', label: 'Leather' },
-  { slug: 'lezdom', label: 'Lezdom' },
-  { slug: 'maid', label: 'Maid' },
-  { slug: 'maledom', label: 'Maledom' },
-  { slug: 'mask', label: 'Mask' },
-  { slug: 'metal', label: 'Metal' },
-  { slug: 'milf', label: 'MILF' },
-  { slug: 'mummified', label: 'Mummified' },
-  { slug: 'muzzle-gag', label: 'Muzzle Gag' },
-  { slug: 'muscular', label: 'Muscular' },
-  { slug: 'nose-hook', label: 'Nose Hook' },
-  { slug: 'nude', label: 'Nude' },
-  { slug: 'outdoors', label: 'Outdoors' },
-  { slug: 'penis-gag', label: 'Penis Gag' },
-  { slug: 'panel-gag', label: 'Panel Gag' },
-  { slug: 'petite', label: 'Petite' },
-  { slug: 'pump-gag', label: 'Pump Gag' },
-  { slug: 'redhead', label: 'Redhead' },
-  { slug: 'reverse-prayer', label: 'Revers Prayer' },
-  { slug: 'ring-gag', label: 'Ring Gag' },
-  { slug: 'russian', label: 'Russian' },
-  { slug: 'rope', label: 'Rope' },
-  { slug: 'rope-gag', label: 'Rope Gag' },
-  { slug: 'self-bondage', label: 'Self-Bondage' },
-  { slug: 'slave', label: 'Slave' },
-  { slug: 'spider-gag', label: 'Spider Gag' },
-  { slug: 'spread-eagle', label: 'Spread Eagle' },
-  { slug: 'straitjacket', label: 'Straitjacket' },
-  { slug: 'strapon', label: 'Strapon' },
-  { slug: 'strappado', label: 'Strappado' },
-  { slug: 'strapped-down', label: 'Strapped Down' },
-  { slug: 'suspension', label: 'Suspension' },
-  { slug: 'tape-gagged', label: 'Tape Gagged' },
-  { slug: 'tape-tied', label: 'Tape Tied' },
-  { slug: 'tickling', label: 'Tickling' },
-  { slug: 'torture', label: 'Torture' },
-  { slug: 'transgender', label: 'Transgender' },
-  { slug: 'water', label: 'Water' },
-  { slug: 'wrap-gag', label: 'Wrap Gag' },
-  { slug: 'wrestling', label: 'Wrestling' },
-  { slug: 'ziptie', label: 'Ziptie' }
-];
-
-// Every catalogue the sync visits: categories use /category/<slug>/ and tags
-// use /tag/<slug>/. Each entry gets its own catalogue id.
-export const CATALOGUES = [
-  ...CATEGORIES.map((category) => ({
-    id: `bbv-cat-${category.slug}`,
-    label: category.label,
-    path: `/category/${category.slug}/`
-  })),
-  ...TAGS.map((tag) => ({
-    id: `bbv-${tag.slug}`,
-    label: tag.label,
-    path: `/tag/${tag.slug}/`
-  }))
-];
-
-const RESERVED_PATHS = new Set([
+const RESERVED_SLUGS = new Set([
   'tag', 'category', 'author', 'page', 'wp-admin', 'wp-content',
   'wp-includes', 'feed', 'comments', 'contact', 'about', 'tags',
-  'privacy-policy', 'terms'
+  'privacy-policy', 'terms', 'login', 'register'
 ]);
 
 export function safeSourceUrl(value, base) {
+  if (typeof value !== 'string' || !value.trim()) return null;
   try {
     const url = new URL(value, base);
     if (!['http:', 'https:'].includes(url.protocol)) return null;
-    if (
-      url.hostname !== SOURCE_HOST &&
-      !url.hostname.endsWith(`.${SOURCE_HOST}`)
-    ) return null;
+    if (url.hostname !== sourceHost && !url.hostname.endsWith(`.${sourceHost}`)) {
+      return null;
+    }
     url.hash = '';
     return url.href;
   } catch {
@@ -148,9 +42,171 @@ function safeImageUrl(value, base) {
   }
 }
 
+export async function fetchPage(url) {
+  const parsed = new URL(url);
+  if (
+    parsed.hostname !== sourceHost &&
+    !parsed.hostname.endsWith(`.${sourceHost}`)
+  ) {
+    throw new Error('Refusing to fetch a URL outside SOURCE_BASE_URL');
+  }
+
+  const response = await fetch(parsed, {
+    headers: {
+      'user-agent': USER_AGENT,
+      accept: 'text/html,application/xhtml+xml'
+    },
+    redirect: 'follow',
+    signal: AbortSignal.timeout(20000)
+  });
+
+  if (!response.ok) {
+    throw new Error(`Source returned HTTP ${response.status}`);
+  }
+
+  const type = response.headers.get('content-type') || '';
+  if (!type.includes('text/html')) {
+    throw new Error(`Expected HTML, received ${type}`);
+  }
+  return response.text();
+}
+
+export function tagId(slug) {
+  return `bbv-tag-${slug}`;
+}
+
+export function prettifySlug(slug) {
+  return slug
+    .split('-')
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
 /**
- * Finds a public VOE embed page URL in the source page's ordinary HTML.
+ * Reads the public /tags/ page and returns every tag link on it.
+ * New tags on the site are found without a code change.
  */
+export async function discoverTags() {
+  const html = await fetchPage(`${sourceBaseUrl}/tags/`);
+  const $ = cheerio.load(html);
+  const tags = new Map();
+
+  $('a[href]').each((_, node) => {
+    const anchor = $(node);
+    const href = anchor.attr('href');
+    if (!href) return;
+
+    let url;
+    try {
+      url = new URL(href, sourceBaseUrl);
+    } catch {
+      return;
+    }
+    if (url.hostname !== sourceHost) return;
+
+    const match = url.pathname.match(/^\/tag\/([^/]+)\/?$/);
+    if (!match) return;
+
+    const slug = decodeURIComponent(match[1]).toLowerCase();
+    if (tags.has(slug)) return;
+
+    const rawLabel = anchor.text().replace(/\s+/g, ' ').trim();
+    const label =
+      rawLabel.length >= 2 && rawLabel.length <= 60
+        ? rawLabel
+        : prettifySlug(slug);
+
+    tags.set(slug, {
+      slug,
+      label,
+      id: tagId(slug),
+      path: `/tag/${slug}/`
+    });
+  });
+
+  return [...tags.values()].sort((a, b) => a.label.localeCompare(b.label));
+}
+
+function isPostUrl(url) {
+  const parts = new URL(url).pathname.split('/').filter(Boolean);
+  if (parts.length !== 1) return false;
+
+  const slug = parts[0].toLowerCase();
+  if (RESERVED_SLUGS.has(slug)) return false;
+  if (/\.(xml|jpg|jpeg|png|gif|webp|css|js|pdf)$/i.test(slug)) return false;
+  return true;
+}
+
+export function parseListing(html, pageUrl, tag) {
+  const $ = cheerio.load(html);
+  const entries = new Map();
+
+  $('a[href]').each((_, node) => {
+    const anchor = $(node);
+    const href = safeSourceUrl(anchor.attr('href'), pageUrl);
+    if (!href || href === pageUrl || !isPostUrl(href)) return;
+
+    const card = anchor.closest(
+      '.video-block, article, .post, .item, .video, .entry, .post-item, .video-item'
+    );
+    let imageNode = anchor.find('img').first();
+    if (!imageNode.length && card.length) imageNode = card.find('img').first();
+    if (!imageNode.length) return;
+
+    const image = safeImageUrl(
+      imageNode.attr('data-src') ||
+        imageNode.attr('data-lazy-src') ||
+        imageNode.attr('data-original') ||
+        imageNode.attr('src') ||
+        '',
+      pageUrl
+    );
+    if (!image) return;
+
+    const title = (
+      anchor.attr('title') ||
+      imageNode.attr('alt') ||
+      (card.length ? card.find('h2, h3, .title').first().text() : '') ||
+      anchor.text()
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!title || title.length < 3 || /^(home|next|previous|read more)$/i.test(title)) {
+      return;
+    }
+
+    if (!entries.has(href)) {
+      entries.set(href, {
+        sourceUrl: href,
+        title: title.slice(0, 250),
+        poster: image,
+        catalogs: [tag.id]
+      });
+    }
+  });
+
+  return [...entries.values()];
+}
+
+export function findNextPageUrl(html, pageUrl) {
+  const $ = cheerio.load(html);
+  const candidates = [
+    $('link[rel="next"]').attr('href'),
+    $('a[rel="next"]').attr('href'),
+    $('a.next, .nav-links a.next, .pagination a.next, a.page-numbers.next')
+      .first()
+      .attr('href')
+  ];
+
+  for (const candidate of candidates) {
+    const next = safeSourceUrl(candidate, pageUrl);
+    if (next && next !== pageUrl) return next;
+  }
+  return null;
+}
+
 export function extractVoeEmbedUrl(html, pageUrl) {
   const $ = cheerio.load(html);
   const candidates = [];
@@ -166,8 +222,7 @@ export function extractVoeEmbedUrl(html, pageUrl) {
     .replace(/&#038;/g, '&')
     .replace(/\\u0026/g, '&');
 
-  const rawUrls = decoded.match(/https?:[^"'\\s<>]+/g) || [];
-  candidates.push(...rawUrls);
+  candidates.push(...(decoded.match(/https?:[^"'\s<>]+/g) || []));
 
   for (const candidate of candidates) {
     if (!candidate) continue;
@@ -189,126 +244,15 @@ export function extractVoeEmbedUrl(html, pageUrl) {
   return null;
 }
 
-export async function fetchPage(url) {
-  const parsed = new URL(url);
-  if (
-    parsed.hostname !== SOURCE_HOST &&
-    !parsed.hostname.endsWith(`.${SOURCE_HOST}`)
-  ) {
-    throw new Error('Refusing to fetch a URL outside SOURCE_BASE_URL');
-  }
-
-  const response = await fetch(parsed, {
-    headers: {
-      'user-agent': USER_AGENT,
-      accept: 'text/html,application/xhtml+xml'
-    },
-    signal: AbortSignal.timeout(20000)
-  });
-
-  if (!response.ok) {
-    throw new Error(`Source returned HTTP ${response.status}`);
-  }
-
-  const type = response.headers.get('content-type') || '';
-  if (!type.includes('text/html')) {
-    throw new Error(`Expected HTML, received ${type}`);
-  }
-  return response.text();
-}
-
-function isLikelyPostUrl(url) {
-  const parsed = new URL(url);
-  const parts = parsed.pathname.split('/').filter(Boolean);
-  if (parts.length !== 1) return false;
-
-  const slug = parts[0].toLowerCase();
-  if (RESERVED_PATHS.has(slug)) return false;
-  if (/\.(xml|jpg|jpeg|png|gif|webp|css|js|pdf)$/i.test(slug)) return false;
-  return true;
-}
-
-export function parseListing(html, pageUrl, catalogue) {
-  const $ = cheerio.load(html);
-  const entries = new Map();
-  const catalogueId = typeof catalogue === 'string' ? catalogue : catalogue.id;
-  const catalogueLabel =
-    typeof catalogue === 'string' ? 'Uncategorized' : catalogue.label;
-
-  $('a[href]').each((_, node) => {
-    const anchor = $(node);
-    const href = safeSourceUrl(anchor.attr('href'), pageUrl);
-    if (!href || href === pageUrl || !isLikelyPostUrl(href)) return;
-
-    const card = anchor.closest(
-      'article, .post, .item, .video, .video-block, .entry, .post-item, .video-item'
-    );
-    let imageNode = anchor.find('img').first();
-    if (!imageNode.length && card.length) imageNode = card.find('img').first();
-    if (!imageNode.length) return;
-
-    const image = safeImageUrl(
-      imageNode.attr('data-src') ||
-      imageNode.attr('data-lazy-src') ||
-      imageNode.attr('data-original') ||
-      imageNode.attr('src') ||
-      '',
-      pageUrl
-    );
-    if (!image) return;
-
-    const title = (
-      anchor.attr('title') ||
-      imageNode.attr('alt') ||
-      (card.length ? card.find('h2, h3, .title').first().text() : '') ||
-      anchor.text()
-    ).replace(/\s+/g, ' ').trim();
-
-    if (
-      !title ||
-      title.length < 3 ||
-      /^(home|next|previous|read more)$/i.test(title)
-    ) return;
-
-    const entry = entries.get(href) || {
-      sourceUrl: href,
-      title: title.slice(0, 250),
-      poster: image,
-      category: catalogueLabel,
-      catalogs: []
-    };
-    if (catalogueId && !entry.catalogs.includes(catalogueId)) {
-      entry.catalogs.push(catalogueId);
-    }
-    entries.set(href, entry);
-  });
-
-  return [...entries.values()];
-}
-
-export function findNextPageUrl(html, pageUrl) {
-  const $ = cheerio.load(html);
-  const candidates = [
-    $('link[rel="next"]').attr('href'),
-    $('a[rel="next"]').attr('href'),
-    $('a.next, .nav-links a.next, .pagination a.next, a.page-numbers.next')
-      .first().attr('href')
-  ];
-
-  for (const candidate of candidates) {
-    const next = safeSourceUrl(candidate, pageUrl);
-    if (next && next !== pageUrl) return next;
-  }
-  return null;
-}
-
 export function parseDetail(html, pageUrl) {
   const $ = cheerio.load(html);
   const title = (
     $('meta[property="og:title"]').attr('content') ||
     $('h1').first().text() ||
     $('title').text()
-  ).replace(/\s+/g, ' ').trim();
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
 
   const description =
     $('meta[name="description"]').attr('content') ||
@@ -344,25 +288,19 @@ function base64Decode(value) {
   return Buffer.from(clean, 'base64').toString('utf8');
 }
 
-/**
- * Decodes VOE's player payload: ROT13, base64, shift each char by -3,
- * reverse, base64 again, then JSON.
- */
+// VOE payload: ROT13, base64, shift each char by -3, reverse, base64, JSON.
 function decodeVoePayload(encoded) {
-  const rot = rot13(encoded);
-  const step1 = base64Decode(rot);
+  const step1 = base64Decode(rot13(encoded));
   const step2 = [...step1]
     .map((char) => String.fromCharCode(char.charCodeAt(0) - 3))
-    .join('')
-    .split('')
     .reverse()
     .join('');
-  const step3 = base64Decode(step2);
-  return JSON.parse(step3);
+  return JSON.parse(base64Decode(step2));
 }
 
 function extractVoeData(html) {
-  const pattern = /<script[^>]*type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  const pattern =
+    /<script[^>]*type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let match;
   while ((match = pattern.exec(html)) !== null) {
     const raw = match[1].trim();
@@ -383,8 +321,8 @@ function extractVoeData(html) {
 }
 
 /**
- * Resolves a VOE embed page to direct playable media URLs (HLS / MP4) so
- * Nuvio can play the video in its own player.
+ * Turns a VOE embed page into direct HLS / MP4 media URLs so Nuvio can play
+ * the video in its own player.
  */
 export async function resolveVoeSources(embedUrl, maxRedirects = 3) {
   let currentUrl = embedUrl;
@@ -425,9 +363,7 @@ export async function resolveVoeSources(embedUrl, maxRedirects = 3) {
   }
 
   const data = extractVoeData(html);
-  if (!data) {
-    throw new Error('VOE source payload not found');
-  }
+  if (!data) throw new Error('VOE source payload not found');
 
   const headers = {
     'User-Agent': VOE_USER_AGENT,
@@ -453,9 +389,5 @@ export async function resolveVoeSources(embedUrl, maxRedirects = 3) {
     });
   }
 
-  return {
-    title: data.title || '',
-    headers,
-    sources
-  };
+  return { title: data.title || '', headers, sources };
 }

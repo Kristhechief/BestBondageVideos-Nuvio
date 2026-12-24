@@ -1,74 +1,92 @@
 # BestBondageVideos Nuvio Addon
 
-A Node.js + Express + MongoDB addon for Nuvio that speaks the Stremio addon protocol.
+A Node.js + Express + MongoDB addon for Nuvio. It uses the Stremio addon protocol, so Nuvio can show its catalogues and play its streams.
+
+Nuvio plugins only return streams for a TMDB/IMDb id, so they cannot show catalogues. This is why the project is a Stremio-protocol addon.
 
 ## What it does
 
-- Adds one catalogue for every category (`/category/<slug>/`) and every tag (`/tag/<slug>/`) on the site.
-- Scans listing pages 1 and 2 of each catalogue (`MAX_PAGES_PER_CATALOGUE`, default `2`).
-- Reads each video page and saves its VOE embed link.
-- Resolves the VOE embed page to a direct HLS (`.m3u8`) or MP4 URL at stream time, so Nuvio plays the video in its own player.
+- Reads `/tags/` on the site and makes one catalogue for every tag.
+- New tags on the site are added on the next refresh. No code change is needed.
+- Scans listing pages 1 and 2 of every tag. New uploads show first.
+- Saves each video's title, image, description, and VOE embed link in MongoDB.
+- Opens the VOE embed page at stream time and returns a direct HLS (`.m3u8`) or MP4 link, so Nuvio plays the video in its own player.
+- Refreshes by itself every 15 minutes while the server is awake. It also starts a refresh when a catalogue is requested and the last scan is older than 15 minutes.
 
 ## Routes
 
-- `GET /manifest.json` — addon manifest with all category and tag catalogues.
-- `GET /catalog/movie/<catalogueId>.json?skip=0` — catalogue items (100 per page).
-- `GET /meta/movie/:id.json` — item metadata.
-- `GET /stream/movie/:id.json` — direct VOE HLS/MP4 streams with playback headers.
-- `POST /admin/sync` — run a full catalogue sync, protected by `x-sync-key`.
-- `GET /admin/sync-status` — last sync state, protected by `x-sync-key`.
+| Route | Purpose |
+| --- | --- |
+| `GET /manifest.json` | Addon manifest with all tag catalogues |
+| `GET /catalog/movie/<tagId>.json?skip=0` | Catalogue items, 100 per page |
+| `GET /meta/movie/:id.json` | One video's details |
+| `GET /stream/movie/:id.json` | Direct HLS/MP4 streams with playback headers |
+| `POST /admin/sync` | Run a full sync now (needs `x-sync-key`) |
+| `GET /admin/sync-status` | Last sync state (needs `x-sync-key`) |
+| `GET /health` | Health check |
 
-Catalogue ids: categories use `bbv-cat-<slug>` and tags use `bbv-<slug>`.
+Catalogue ids look like `bbv-tag-hogtie` (tag slug from the site).
+Video ids look like `bbv:<hash>`.
+Streaming ids look like `bbv:...`; the addon uses `bbv:` as its id prefix. Catalogues use `bbv-tag-<slug>`.
 
 ## Local setup
 
-Requirements: Node.js 20+
+Needs Node.js 20+ and a MongoDB database.
 
 ```bash
 cp .env.example .env
+# set MONGODB_URI and SYNC_API_KEY in .env
 npm install
+npm run sync     # first full scan
 npm start
 ```
 
-Set `MONGODB_URI`, `MONGODB_DB`, `BASE_URL`, and a long random `SYNC_API_KEY` in `.env`.
+Open `http://localhost:10000/manifest.json`.
 
-## Run a catalogue sync
+Command line helpers:
 
 ```bash
-curl -X POST http://localhost:10000/admin/sync \
-  -H 'content-type: application/json' \
-  -H 'x-sync-key: YOUR_SYNC_API_KEY'
+npm run tags   # list tags found on the site
+npm run sync   # scan all tags now
 ```
 
-The sync runs automatically when a catalogue is requested and the last sync is older than `CATALOG_REFRESH_MINUTES` (default 30).
+## Deploy on Render
+
+1. Push this repository to GitHub.
+2. In Render, choose **New → Blueprint** and pick the repository. `render.yaml` creates the web service.
+3. Set `MONGODB_URI` to your MongoDB Atlas connection string. Set `MONGODB_DB` if you want another database name.
+4. Set `SYNC_API_KEY` if Render does not generate one, or copy the generated value.
+5. After deploy, check `/health` and `/manifest.json`.
+6. In Nuvio, add `https://YOUR-SERVICE.onrender.com/manifest.json` as an addon.
+
+### Keep it updated on the Render free plan
+
+Free Render web services sleep when idle. While the service is awake, it scans again every 15 minutes. When it wakes up, it scans again.
+
+For updates while it sleeps, use an outside timer:
+
+- Create a cron job on Render (paid plan) or on a free cron site such as cron-job.org.
+- Send `POST https://YOUR-SERVICE.onrender.com/admin/sync` every 15 minutes.
+- Add the header `x-sync-key: YOUR_SYNC_API_KEY`.
+
+The first request may take some seconds if the service is waking up. The sync request waits until the scan ends.
 
 ## Settings
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
+| `MONGODB_URI` | — | MongoDB connection string (required) |
+| `MONGODB_DB` | `bestbondagevideos` | Database name |
 | `SOURCE_BASE_URL` | `https://bestbondagevideos.com` | Source site |
-| `MAX_PAGES_PER_CATALOGUE` | `2` | Listing pages scanned per category/tag |
-| `MAX_DETAILS_PER_SYNC` | `2000` | Video pages read per sync |
-| `DETAIL_CONCURRENCY` | `5` | Parallel detail fetches |
-| `CATALOG_REFRESH_MINUTES` | `30` | Catalogue refresh interval |
+| `MAX_PAGES_PER_CATALOGUE` | `2` | Listing pages scanned per tag |
+| `SYNC_INTERVAL_MINUTES` | `15` | Time between automatic scans |
+| `TAGS_REFRESH_MINUTES` | `60` | Time between tag list refreshes |
+| `DETAIL_CONCURRENCY` | `5` | Parallel detail page fetches |
 | `ENABLE_STREAMS` | `true` | Set to `false` to return no streams |
-
-## Deploy on Render
-
-1. Push this repository to GitHub.
-2. In Render, create a Blueprint from the repository (or create a Node Web Service).
-3. Configure `MONGODB_URI` as a secret environment variable. Set `MONGODB_DB`, `SOURCE_BASE_URL`, and `SYNC_API_KEY`.
-4. Wait for deployment, then check `/health` and `/manifest.json`.
-5. Install `https://YOUR-SERVICE.onrender.com/manifest.json` in Nuvio.
-
-Render Free services sleep when idle and may take time to wake. Do not rely on a free instance for continuous or high-volume streaming.
+| `SYNC_API_KEY` | — | Key for admin routes |
 
 ## Notes
 
-Nuvio plugins only return streams for a TMDB/IMDb id, so they cannot provide browsable catalogues. This project stays a Stremio-protocol addon, which Nuvio supports for catalogues and streams.
-
-This addon does not bypass logins, paywalls, DRM, or access controls. It only reads public pages. Keep the request rate low.
-
-## License
-
-Add a license only after confirming what source code and site data may be redistributed.
+- The addon only reads public pages. It does not bypass logins, paywalls, DRM, or access controls. Keep the request rate low.
+- Only new videos cost a detail page fetch. Found videos only get new tag links added, so later syncs are fast.
+- Stream links expire after about 4 hours. They are cached in memory for 45 minutes only and made again when needed.
