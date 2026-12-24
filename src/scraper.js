@@ -321,6 +321,56 @@ function extractVoeData(html) {
 }
 
 /**
+ * Google Translate fetches the page from its own IPs. VOE's DDoS-Guard
+ * firewall blocks many server IPs (Render, AWS, ...), so this is used as a
+ * fallback when the direct request fails.
+ */
+function toTranslateUrl(value) {
+  const url = new URL(value);
+  const host = url.hostname.replace(/-/g, '--').replace(/\./g, '-');
+  url.searchParams.set('_x_tr_sl', 'auto');
+  url.searchParams.set('_x_tr_tl', 'en');
+  url.searchParams.set('_x_tr_hl', 'en');
+  return `https://${host}.translate.goog${url.pathname}${url.search}`;
+}
+
+async function fetchVoePage(url) {
+  const headers = {
+    'user-agent': VOE_USER_AGENT,
+    accept: 'text/html,application/xhtml+xml'
+  };
+  const direct = await fetch(url, {
+    headers,
+    redirect: 'follow',
+    signal: AbortSignal.timeout(20000)
+  });
+  if (direct.ok) {
+    return { html: await direct.text(), finalUrl: direct.url || url };
+  }
+
+  const server = direct.headers.get('server') || 'unknown';
+  let viaTranslate = null;
+  try {
+    viaTranslate = await fetch(toTranslateUrl(url), {
+      headers,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(25000)
+    });
+  } catch {
+    viaTranslate = null;
+  }
+  if (viaTranslate && viaTranslate.ok) {
+    const html = await viaTranslate.text();
+    const base = html.match(/<base\s+href=["']([^"']+)["']/i);
+    return { html, finalUrl: base ? base[1] : url };
+  }
+
+  throw new Error(
+    `VOE returned HTTP ${direct.status} at ${url} (server: ${server})`
+  );
+}
+
+/**
  * Turns a VOE embed page into direct HLS / MP4 media URLs so Nuvio can play
  * the video in its own player.
  */
@@ -330,22 +380,7 @@ export async function resolveVoeSources(embedUrl, maxRedirects = 3) {
   let html = '';
 
   for (let attempt = 0; attempt <= maxRedirects; attempt++) {
-    const response = await fetch(currentUrl, {
-      headers: {
-        'user-agent': VOE_USER_AGENT,
-        accept: 'text/html,application/xhtml+xml'
-      },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(20000)
-    });
-    if (!response.ok) {
-      const server = response.headers.get('server') || 'unknown';
-      throw new Error(
-        `VOE returned HTTP ${response.status} at ${currentUrl} (server: ${server})`
-      );
-    }
-    html = await response.text();
-    finalUrl = response.url || currentUrl;
+    ({ html, finalUrl } = await fetchVoePage(currentUrl));
 
     const redirect = html.match(
       /window\.location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/
