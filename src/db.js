@@ -60,7 +60,6 @@ export async function getDb() {
   await videos.createIndex({ id: 1 }, { unique: true });
   await videos.createIndex({ sourceUrl: 1 }, { unique: true });
   await videos.createIndex({ catalogs: 1, addedAt: -1 });
-  await videos.createIndex({ title: 'text' });
 
   await db.collection('tags').createIndex({ slug: 1 }, { unique: true });
   await db.collection('sync_state').createIndex({ status: 1 });
