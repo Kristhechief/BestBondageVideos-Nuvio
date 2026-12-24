@@ -339,7 +339,10 @@ export async function resolveVoeSources(embedUrl, maxRedirects = 3) {
       signal: AbortSignal.timeout(20000)
     });
     if (!response.ok) {
-      throw new Error(`VOE returned HTTP ${response.status}`);
+      const server = response.headers.get('server') || 'unknown';
+      throw new Error(
+        `VOE returned HTTP ${response.status} at ${currentUrl} (server: ${server})`
+      );
     }
     html = await response.text();
     finalUrl = response.url || currentUrl;
