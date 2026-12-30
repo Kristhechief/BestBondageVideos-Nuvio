@@ -320,54 +320,27 @@ function extractVoeData(html) {
   return null;
 }
 
-/**
- * Google Translate fetches the page from its own IPs. VOE's DDoS-Guard
- * firewall blocks many server IPs (Render, AWS, ...), so this is used as a
- * fallback when the direct request fails.
- */
-function toTranslateUrl(value) {
-  const url = new URL(value);
-  const host = url.hostname.replace(/-/g, '--').replace(/\./g, '-');
-  url.searchParams.set('_x_tr_sl', 'auto');
-  url.searchParams.set('_x_tr_tl', 'en');
-  url.searchParams.set('_x_tr_hl', 'en');
-  return `https://${host}.translate.goog${url.pathname}${url.search}`;
-}
-
 async function fetchVoePage(url) {
-  const headers = {
-    'user-agent': VOE_USER_AGENT,
-    accept: 'text/html,application/xhtml+xml'
-  };
-  const direct = await fetch(url, {
-    headers,
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'https:' || !['voe.sx', 'www.voe.sx'].includes(parsed.hostname)) {
+    throw new Error('Refusing to fetch an untrusted VOE URL');
+  }
+  const response = await fetch(parsed, {
+    headers: {
+      'user-agent': VOE_USER_AGENT,
+      accept: 'text/html,application/xhtml+xml'
+    },
     redirect: 'follow',
     signal: AbortSignal.timeout(20000)
   });
-  if (direct.ok) {
-    return { html: await direct.text(), finalUrl: direct.url || url };
+  if (!response.ok) {
+    throw new Error(`VOE returned HTTP ${response.status}; direct access only`);
   }
-
-  const server = direct.headers.get('server') || 'unknown';
-  let viaTranslate = null;
-  try {
-    viaTranslate = await fetch(toTranslateUrl(url), {
-      headers,
-      redirect: 'follow',
-      signal: AbortSignal.timeout(25000)
-    });
-  } catch {
-    viaTranslate = null;
+  const final = new URL(response.url || url);
+  if (!['voe.sx', 'www.voe.sx'].includes(final.hostname)) {
+    throw new Error('VOE redirected outside its approved host');
   }
-  if (viaTranslate && viaTranslate.ok) {
-    const html = await viaTranslate.text();
-    const base = html.match(/<base\s+href=["']([^"']+)["']/i);
-    return { html, finalUrl: base ? base[1] : url };
-  }
-
-  throw new Error(
-    `VOE returned HTTP ${direct.status} at ${url} (server: ${server})`
-  );
+  return { html: await response.text(), finalUrl: final.href };
 }
 
 /**
